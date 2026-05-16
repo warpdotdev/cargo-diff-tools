@@ -3,7 +3,7 @@ use crate::diff::{parse_diff, FileChanges};
 use crate::intervals::intersect_intervals;
 use crate::reporters::{report_diagnostic, OutputKind};
 use anyhow::{bail, Context, Result};
-use clap::{crate_authors, crate_description, crate_version, value_t, App, AppSettings, Arg};
+use clap::{crate_description, crate_version, value_t, App, AppSettings, Arg};
 use std::process::{Command, Stdio};
 use std::{
     env,
@@ -44,7 +44,7 @@ pub fn build_app(binary_name: &str, subcommand: Option<(&str, &[&str])>) -> Resu
     // Parse the argument of this binary
     let matches = App::new(binary_name)
         .version(crate_version!())
-        .author(crate_authors!("\n"))
+        .author(env!("CARGO_PKG_AUTHORS"))
         .about(crate_description!())
         .setting(AppSettings::TrailingVarArg)
         .setting(AppSettings::AllowLeadingHyphen)
