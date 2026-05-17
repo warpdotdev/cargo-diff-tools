@@ -3,8 +3,8 @@ use crate::diff::{parse_diff, FileChanges};
 use crate::intervals::intersect_intervals;
 use crate::reporters::{report_diagnostic, OutputKind};
 use anyhow::{bail, Context, Result};
-use clap::{crate_authors, crate_description, crate_version, value_t, App, AppSettings, Arg};
-use std::process::{Command, Stdio};
+use clap::{Arg, ArgMatches, Command};
+use std::process::{Command as ProcessCommand, Stdio};
 use std::{
     env,
     io::{self, BufRead, BufReader, Write},
@@ -19,7 +19,7 @@ mod reporters;
 /// https://github.com/rust-lang/cargo/blob/master/src/doc/src/commands/cargo.md
 const CARGO_FAILED_EXIT_CODE: i32 = 101;
 
-pub fn build_app(binary_name: &str, subcommand: Option<(&str, &[&str])>) -> Result<()> {
+pub fn build_app(binary_name: &'static str, subcommand: Option<(&str, &[&str])>) -> Result<()> {
     // Rip off the arguments to be passed to the subcommand
     let app_args: Vec<String>;
     let subcommand_extra_args: Vec<String>;
@@ -42,34 +42,35 @@ pub fn build_app(binary_name: &str, subcommand: Option<(&str, &[&str])>) -> Resu
     }
 
     // Parse the argument of this binary
-    let matches = App::new(binary_name)
-        .version(crate_version!())
-        .author(crate_authors!("\n"))
-        .about(crate_description!())
-        .setting(AppSettings::TrailingVarArg)
-        .setting(AppSettings::AllowLeadingHyphen)
+    let matches = Command::new(binary_name)
+        .version(env!("CARGO_PKG_VERSION"))
+        .author(env!("CARGO_PKG_AUTHORS"))
+        .about(env!("CARGO_PKG_DESCRIPTION"))
         .arg(
-            Arg::with_name("output")
-                .short("o")
+            Arg::new("output")
+                .short('o')
                 .long("output")
-                .value_name("FORMAT")
-                .help("Format of the output")
-                .possible_values(&OutputKind::variants())
-                .case_insensitive(true),
+                .value_name("json|rendered|github")
+                .help("Format of the output"),
         )
         .arg(
-            Arg::with_name("args")
+            Arg::new("args")
                 .value_name("FORMAT")
                 .help("Additional arguments to pass to `git diff`")
-                .multiple(true),
+                .num_args(0..)
+                .trailing_var_arg(true)
+                .allow_hyphen_values(true),
         )
         .get_matches_from(&app_args);
 
     // Read `git diff` arguments
-    let git_diff_args = matches.values_of("args").unwrap_or_default();
+    let git_diff_args: Vec<&str> = matches
+        .get_many::<String>("args")
+        .map(|args| args.map(String::as_str).collect())
+        .unwrap_or_default();
 
     // Obtain diff
-    let output = Command::new("git")
+    let output = ProcessCommand::new("git")
         .arg("diff")
         .arg("--unified=0")
         .args(git_diff_args)
@@ -97,7 +98,7 @@ pub fn build_app(binary_name: &str, subcommand: Option<(&str, &[&str])>) -> Resu
 
     // Filter and report JSON diagnostic messages from standard input
     let reported = if let Some((subcommand_name, subcommand_args)) = subcommand {
-        let output_kind = value_t!(matches, "output", OutputKind).unwrap_or(OutputKind::Rendered);
+        let output_kind = parse_output_kind(&matches, OutputKind::Rendered)?;
 
         let json_arg = if matches!(output_kind, OutputKind::GitHub) {
             // Colorless
@@ -108,7 +109,7 @@ pub fn build_app(binary_name: &str, subcommand: Option<(&str, &[&str])>) -> Resu
         };
 
         // Spawn the subprocess
-        let mut child = Command::new(subcommand_name)
+        let mut child = ProcessCommand::new(subcommand_name)
             .args(subcommand_args)
             .arg(json_arg)
             .args(&subcommand_extra_args)
@@ -144,7 +145,7 @@ pub fn build_app(binary_name: &str, subcommand: Option<(&str, &[&str])>) -> Resu
         reported
     } else {
         // Process standard input
-        let output_kind = value_t!(matches, "output", OutputKind).unwrap_or(OutputKind::Json);
+        let output_kind = parse_output_kind(&matches, OutputKind::Json)?;
         process_stream(io::stdin().lock(), &file_changes, output_kind)?
     };
 
@@ -154,6 +155,14 @@ pub fn build_app(binary_name: &str, subcommand: Option<(&str, &[&str])>) -> Resu
 
     println!("Success: Didn't find errors for the observed diff.");
     Ok(())
+}
+
+fn parse_output_kind(matches: &ArgMatches, default: OutputKind) -> Result<OutputKind> {
+    matches
+        .get_one::<String>("output")
+        .map(|value| value.parse::<OutputKind>().map_err(anyhow::Error::msg))
+        .transpose()?
+        .map_or(Ok(default), Ok)
 }
 
 fn process_stream<T: BufRead>(

@@ -1,12 +1,24 @@
 use crate::diagnostics::{Diagnostic, Level};
-use clap::arg_enum;
+use std::str::FromStr;
 
-arg_enum! {
-    #[derive(Copy, Clone, PartialEq, Eq, Debug)]
-    pub enum OutputKind {
-        Json,
-        Rendered,
-        GitHub,
+#[derive(Copy, Clone, PartialEq, Eq, Debug)]
+pub enum OutputKind {
+    Json,
+    Rendered,
+    GitHub,
+}
+
+
+impl FromStr for OutputKind {
+    type Err = String;
+
+    fn from_str(value: &str) -> Result<Self, Self::Err> {
+        match value.to_ascii_lowercase().as_str() {
+            "json" => Ok(OutputKind::Json),
+            "rendered" => Ok(OutputKind::Rendered),
+            "github" => Ok(OutputKind::GitHub),
+            _ => Err(format!("unsupported output format: {}", value)),
+        }
     }
 }
 
